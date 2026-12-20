@@ -56,6 +56,27 @@ for arch in amd64 arm64; do
   fi
 done
 
+if [[ $(grep -c 'scripts/resolve-versions.sh |' "$wf") -eq 1 ]] &&
+   grep -Fq 'needs: [lint, versions]' "$wf"; then
+  pass "all architectures use one set of release pins"
+else
+  fail "release pins are resolved separately"
+fi
+
+if [[ $(grep -c 'uses: docker/build-push-action@' "$wf") -eq 1 ]] &&
+   grep -Fq "docker tag \"local/\$NAME\" \"\$staging\"" "$wf" &&
+   grep -Fq ".config.digest == \$config" "$wf"; then
+  pass "the image that was tested is pushed and verified"
+else
+  fail "publication can replace the tested build"
+fi
+
+if [[ $(grep -Fc "github.ref == 'refs/heads/main' && github.event_name != 'pull_request'" "$wf") -eq 2 ]]; then
+  pass "only main can push staging and public tags"
+else
+  fail "non-main workflow can publish a runner image"
+fi
+
 if [ "$fails" -ne 0 ]; then
   printf '%d check(s) failed\n' "$fails" >&2
   exit 1

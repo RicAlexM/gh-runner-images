@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a macOS runner VM and push it to ghcr.io/aphelion-works/gh-runner-images.
+# Build a macOS runner VM and push it to ghcr.io/ricalexm/gh-runner-images.
 #
 # GitHub-hosted runners cannot boot a macOS guest, so this runs on an Apple
 # Silicon Mac with Lume installed. The result is an OCI image in the same
@@ -22,7 +22,7 @@ set -euo pipefail
 tag=${1:-macos-15}
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 registry=ghcr.io
-org=aphelion-works
+org=ricalexm
 image_name=gh-runner-images
 # Checked weekly by scripts/check-macos-runner.sh. Bump this and runner_sha
 # together when that check reports a newer actions/runner release.
@@ -38,7 +38,9 @@ case $tag in
     default_ipsw=https://updates.cdn-apple.com/2025SummerFCS/fullrestores/093-10809/CFD6DD38-DAF0-40DA-854F-31AAD1294C6F/UniversalMac_15.6.1_24G90_Restore.ipsw
     # Xcode 26.3 (17C529). Newest release that runs on macOS 15.6.1.
     # Apple Silicon archive. This pool is arm64.
+    macos_build=24G90
     xcode_version=26.3
+    xcode_build=17C529
     xcode_file=Xcode_26.3_Apple_silicon.xip
     xcode_url=https://download.developer.apple.com/Developer_Tools/Xcode_26.3/Xcode_26.3_Apple_silicon.xip
     ;;
@@ -47,7 +49,9 @@ case $tag in
     default_ipsw=https://updates.cdn-apple.com/2026SummerFCS/fullrestores/140-75212/A2A24B94-1FC1-45A3-93F7-C51B02AF1F4D/UniversalMac_26.6.2_25G83_Restore.ipsw
     # Xcode 27.2 (27B52). Requires macOS 26.6.
     # Apple publishes one archive for this release, and it is not named Universal.
+    macos_build=25G83
     xcode_version=27.2
+    xcode_build=27B52
     xcode_file=Xcode_27.2.xip
     xcode_url=https://download.developer.apple.com/Developer_Tools/Xcode_27.2/Xcode_27.2.xip
     ;;
@@ -59,6 +63,10 @@ ipsw=${GH_RUNNERS_MACOS_IPSW:-$default_ipsw}
 command -v lume >/dev/null || die "lume is not installed (https://cua.ai/docs/lume)"
 command -v ssh >/dev/null || die "ssh is required"
 [[ $tag =~ ^[A-Za-z0-9._-]+$ ]] || die "tag must be letters, numbers, dots, or dashes"
+
+# Build under a fresh local name so the existing template and running
+# jobs can remain available while the new guest is installed.
+vm="${tag}-build-$(date -u +%Y%m%dT%H%M%S)-$$"
 
 have_vm() {
   lume ls --format json | python3 -c '
@@ -73,19 +81,26 @@ for vm in data:
     if vm.get("name") == name or vm.get("Name") == name:
         sys.exit(0)
 sys.exit(1)
-' "$tag"
+' "$vm"
 }
 
 if have_vm; then
-  die "VM ${tag} already exists. Run: lume delete ${tag} --force"
+  die "build VM ${vm} already exists"
 fi
 
-if [[ $ipsw == http://* || $ipsw == https://* ]]; then
+if [[ $ipsw == http://* ]]; then
+  die "restore image URL must use HTTPS"
+fi
+if [[ $ipsw == https://* ]]; then
   cache="${HOME}/.cache/gh-runners"
   mkdir -p "$cache"
   dest="${cache}/${ipsw##*/}"
-  printf 'downloading %s\n' "${ipsw##*/}"
-  curl -fL --retry 5 -C - -o "$dest" "$ipsw"
+  if [[ ! -f $dest ]]; then
+    printf 'downloading %s\n' "${ipsw##*/}"
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fL --retry 5 -C - -o "${dest}.partial" "$ipsw" \
+      || die "could not download restore image ${ipsw##*/}"
+    mv "${dest}.partial" "$dest"
+  fi
   ipsw=$dest
 fi
 
@@ -96,7 +111,7 @@ mkdir -p "$share"
 # while lume run still has it mounted takes the guest off the network.
 cleanup() {
   if [[ -n ${lume_pid:-} ]] && kill -0 "$lume_pid" 2>/dev/null; then
-    lume stop "$tag" --force >/dev/null 2>&1 || true
+    lume stop "$vm" --force >/dev/null 2>&1 || true
     wait "$lume_pid" 2>/dev/null || true
   fi
   rm -rf "$work"
@@ -116,8 +131,9 @@ if [[ -z $xip ]]; then
   xip="${cache}/${xcode_file}"
   if [[ ! -f $xip ]]; then
     printf 'downloading %s\n' "$xcode_file"
-    curl --proto '=https' --tlsv1.2 -fL --retry 5 -o "$xip" "$xcode_url" \
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fL --retry 5 -o "${xip}.partial" "$xcode_url" \
       || die "could not download ${xcode_file}. Save the archive from a signed-in Apple developer session and set GH_RUNNERS_XCODE_XIP."
+    mv "${xip}.partial" "$xip"
   fi
 fi
 [[ -f $xip ]] || die "Xcode archive ${xip} does not exist"
@@ -127,13 +143,13 @@ install -m 0755 "${root}/macos/skip-setup-assistant.sh" "${share}/skip-setup-ass
 install -m 0755 "${root}/macos/enable-automation.sh" "${share}/enable-automation.sh"
 install -m 0644 "${root}/macos/io.gh-runners.guest.plist" "${share}/io.gh-runners.guest.plist"
 
-printf 'creating %s from %s (%s)\n' "$tag" "$ipsw" "$preset"
+printf 'creating %s from %s (%s)\n' "$vm" "$ipsw" "$preset"
 # Create and set up in two steps. `lume create --unattended` deletes the VM
 # when its own SSH client cannot log in. That client can time out even after
 # the guest is listening, so a failed check must leave the disk in place.
 # The system ssh below is what decides whether setup worked.
-lume create "$tag" --ipsw "$ipsw" --cpu 4 --memory 8GB
-lume setup "$tag" --unattended "$preset" || true
+lume create "$vm" --ipsw "$ipsw" --cpu 4 --memory 8GB
+lume setup "$vm" --unattended "$preset" || true
 
 askpass="${work}/askpass"
 cat >"$askpass" <<'EOF'
@@ -142,11 +158,11 @@ printf '%s\n' "$GH_RUNNERS_MACOS_PASSWORD"
 EOF
 chmod 0700 "$askpass"
 
-lume run "$tag" --display none --vnc disabled --shared-dir "$share" &
+lume run "$vm" --display none --vnc disabled --shared-dir "$share" &
 lume_pid=$!
 ip=""
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
-  if ip=$(lume get "$tag" --format json 2>/dev/null | python3 -c '
+  if ip=$(lume get "$vm" --format json 2>/dev/null | python3 -c '
 import json, sys
 def walk(value):
     if isinstance(value, dict):
@@ -168,7 +184,7 @@ sys.exit(0 if walk(json.load(sys.stdin)) else 1)
   ip=""
   sleep 10
 done
-[[ -n $ip ]] || die "VM ${tag} did not get an address"
+[[ -n $ip ]] || die "VM ${vm} did not get an address"
 
 known="${work}/known_hosts"
 printf 'waiting for ssh on %s\n' "$ip"
@@ -185,7 +201,7 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18; do
   fi
   sleep 10
 done
-[[ $ready -eq 1 ]] || die "VM ${tag} did not accept ssh"
+[[ $ready -eq 1 ]] || die "VM ${vm} did not accept ssh"
 quoted=$(printf '%q' "$password")
 guest_log="${work}/guest.log"
 # The lume user can write its home directory, including its LaunchAgents.
@@ -197,8 +213,13 @@ DISPLAY=dummy SSH_ASKPASS="$askpass" SSH_ASKPASS_REQUIRE=force \
   GH_RUNNERS_MACOS_PASSWORD="$password" \
   ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$known" \
   -o PreferredAuthentications=password -o PubkeyAuthentication=no \
-  "lume@${ip}" "GH_RUNNERS_MACOS_PASSWORD=${quoted} bash -s" <<'REMOTE' | tee "$guest_log"
+  "lume@${ip}" "GH_RUNNERS_MACOS_PASSWORD=${quoted} bash -s -- ${macos_build} ${xcode_version} ${xcode_build} ${runner_version}" <<'REMOTE' | tee "$guest_log"
 set -euo pipefail
+expected_os=$1
+expected_xcode=$2
+expected_xcode_build=$3
+expected_runner=$4
+[[ $(sw_vers -buildVersion) == "$expected_os" ]] || { printf 'unexpected macOS build\n' >&2; exit 1; }
 share="/Volumes/My Shared Files"
 if [[ -d ${share}/share ]]; then
   share="${share}/share"
@@ -272,7 +293,12 @@ as_root mv /Users/lume/Xcode.app /Applications/Xcode.app
 as_root xcode-select -s /Applications/Xcode.app
 as_root xcodebuild -license accept
 as_root xcodebuild -runFirstLaunch
-xcodebuild -version
+xcode_info=$(xcodebuild -version)
+printf '%s\n' "$xcode_info"
+[[ "$xcode_info" == "Xcode $expected_xcode"$'\n'"Build version $expected_xcode_build" ]] \
+  || { printf 'unexpected Xcode version or build\n' >&2; exit 1; }
+[[ $(/Users/lume/actions-runner/bin/Runner.Listener --version) == "$expected_runner" ]] \
+  || { printf 'unexpected runner version\n' >&2; exit 1; }
 printf 'guest setup complete\n'
 as_root shutdown -h +1
 REMOTE
@@ -289,7 +315,7 @@ for ((i = 0; i < 120; i++)); do
   sleep 2
 done
 if kill -0 "$lume_pid" 2>/dev/null; then
-  die "VM ${tag} did not shut down"
+  die "VM ${vm} did not shut down"
 fi
 wait "$lume_pid" 2>/dev/null || true
 
@@ -305,6 +331,6 @@ fi
 # lume 0.7 reads the registry login from the environment. It has no
 # --username or --password flags.
 GHCR_USERNAME="$user" GHCR_TOKEN="$token" \
-  lume push "$tag" "${image_name}:${tag}" \
+  lume push "$vm" "${image_name}:${tag}" \
   --registry "$registry" --organization "$org"
-printf 'pushed %s/%s/%s:%s\n' "$registry" "$org" "$image_name" "$tag"
+printf 'pushed %s/%s/%s:%s from %s\n' "$registry" "$org" "$image_name" "$tag" "$vm"

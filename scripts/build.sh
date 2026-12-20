@@ -20,6 +20,7 @@ variant=base; [[ -n "${BASH_REMATCH[2]}" ]] && variant=tools
 
 args=(--build-arg "UBUNTU_VERSION=${ubuntu}" --build-arg "VARIANT=${variant}"
   --build-arg "IMAGE_OS=ubuntu${ubuntu%%.*}")
-while IFS= read -r kv; do args+=(--build-arg "$kv"); done < <(scripts/resolve-versions.sh)
+versions=$(scripts/resolve-versions.sh)
+while IFS= read -r kv; do args+=(--build-arg "$kv"); done <<<"$versions"
 
 docker build "${args[@]}" -t "gh-runner-images:${image}" "$@" .

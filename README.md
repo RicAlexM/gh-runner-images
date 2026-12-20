@@ -1,6 +1,6 @@
 # gh-runner-images
 
-[![Images](https://github.com/Aphelion-Works/gh-runner-images/actions/workflows/images.yml/badge.svg)](https://github.com/Aphelion-Works/gh-runner-images/actions/workflows/images.yml)
+[![Images](https://github.com/RicAlexM/gh-runner-images/actions/workflows/images.yml/badge.svg)](https://github.com/RicAlexM/gh-runner-images/actions/workflows/images.yml)
 
 Container images for **single-use, self-hosted GitHub Actions runners**, built
 from GitHub's official [runner release](https://github.com/actions/runner/releases)
@@ -15,7 +15,14 @@ work and are wiped with the container. Jobs run as the non-root `runner` user
 
 ## Images
 
-`ghcr.io/aphelion-works/gh-runner-images:<tag>`, linux/amd64 and linux/arm64.
+`ghcr.io/ricalexm/gh-runner-images:<tag>`, linux/amd64 and linux/arm64.
+The registry namespace moved from `ghcr.io/aphelion-works/gh-runner-images`
+to `ghcr.io/ricalexm/gh-runner-images`. The former tags are retained during
+the migration. New packages start private in GHCR; once published, make the
+package public and verify anonymous pulls of the Linux and macOS tags before
+changing existing hosts. macOS tags must also be pushed to the new package
+from a Mac or copied from the existing public package.
+
 One tag is both architectures. A host pulls the image that matches its CPU:
 
 | Tag | Contents |
@@ -32,10 +39,12 @@ rsync, wget, ssh, ping, dig, netcat.
 Each Linux tag also exists pinned:
 
 - `ubuntu-24.04-2.338.2`: moves only within that runner version
-- `ubuntu-24.04-2.338.2-20261113`: never moves
+- `ubuntu-24.04-2.338.2-20261113`: never moves (the first successful publication on that date)
 
 `ubuntu-24.04-tools` and `ubuntu-26.04` use the same two suffixes. There is
-no `latest`: pick an Ubuntu release explicitly. The macOS tag has no suffix.
+no `latest`: pick an Ubuntu release explicitly. New runs additionally publish
+an immutable `<tag>-<runner-version>-<date>-<run-id>-<attempt>` tag. Per-architecture
+staging tags move on builds and are for the publishing workflow. The macOS tag has no suffix.
 
 ### macOS
 
@@ -76,7 +85,10 @@ Mac on macOS 26 or newer.
 
 [`images.yml`](.github/workflows/images.yml) runs daily at 01:17 UTC. It builds
 each Linux image with the newest runner release, tests it, scans it, and
-publishes it only if the tests pass. macOS images are published separately,
+publishes it from main only if the tests pass. The per-architecture digest
+and SBOM artifacts are retained for seven days so failed publication jobs can
+be retried without rebuilding successful matrix jobs. Image layer caches are
+not stored in Actions. macOS images are published separately,
 from a Mac.
 [`macos-runner.yml`](.github/workflows/macos-runner.yml) runs weekly and opens
 an issue when `runner_version` in `scripts/build-macos-image.sh` is behind the
@@ -93,7 +105,7 @@ inside that.
 In `/etc/gh-runners/runners.conf` on the host:
 
 ```bash
-IMAGES="ghcr.io/aphelion-works/gh-runner-images:ubuntu-24.04-tools"
+IMAGES="ghcr.io/ricalexm/gh-runner-images:ubuntu-24.04-tools"
 ```
 
 Then refresh the image and restart the slots:
@@ -111,7 +123,7 @@ runners first.
 docker run --rm --privileged --mount type=volume,dst=/var/lib/docker \
   -e RUNNER_TOKEN=<registration token> -e ORG_NAME=Acme-Platform \
   -e EPHEMERAL=true -e DISABLE_AUTO_UPDATE=true -e START_DOCKER_SERVICE=true \
-  ghcr.io/aphelion-works/gh-runner-images:ubuntu-24.04-tools
+  ghcr.io/ricalexm/gh-runner-images:ubuntu-24.04-tools
 ```
 
 Get a registration token from
@@ -154,8 +166,8 @@ Every published Linux image carries signed build-provenance and SBOM
 attestations. The macOS VMs do not. Check a Linux image with:
 
 ```bash
-gh attestation verify oci://ghcr.io/aphelion-works/gh-runner-images:ubuntu-24.04-tools \
-  --owner Aphelion-Works
+gh attestation verify oci://ghcr.io/ricalexm/gh-runner-images:ubuntu-24.04-tools \
+  --owner RicAlexM
 ```
 
 ## Security
@@ -207,5 +219,9 @@ docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12
 
 A macOS build is `scripts/build-macos-image.sh macos-26` or `macos-15`. The
 script installs the OS, the Actions runner, passwordless sudo, and Xcode.
+It creates a fresh build VM and leaves any existing guest/template in place.
+Before pushing, it checks the installed OS build, Xcode version and build,
+and runner version. The build VM remains on disk for inspection and can be
+removed by its printed name after publication.
 `macos-15` gets Xcode 26.3, the newest release that runs on macOS 15.6.1.
 `macos-26` gets Xcode 27.2, which requires macOS 26.6.
