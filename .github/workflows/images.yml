@@ -43,6 +43,8 @@ jobs:
         run: tests/check-macos-guest.sh
       - name: Release pin resolver check
         run: tests/check-resolve-versions.sh
+      - name: Image promotion check
+        run: tests/check-promote-image.sh
       - name: Linux platform check
         run: tests/check-linux-platforms.sh
       - name: CI tool pin check
@@ -234,6 +236,9 @@ jobs:
       matrix:
         name: [ubuntu-24.04, ubuntu-24.04-tools, ubuntu-26.04]
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # Exact names. A pattern of ubuntu-24.04-* also matches ubuntu-24.04-tools.
       - name: Download amd64 digest
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -328,18 +333,9 @@ jobs:
 
       - name: Promote verified index
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           NAME: ${{ matrix.name }}
           RUNNER_VERSION: ${{ needs.versions.outputs.RUNNER_VERSION }}
           DATE: ${{ needs.versions.outputs.DATE }}
           DIGEST: ${{ steps.index.outputs.digest }}
-        run: |
-          set -euo pipefail
-          docker buildx imagetools create \
-            -t "${IMAGE}:${NAME}" \
-            -t "${IMAGE}:${NAME}-${RUNNER_VERSION}" \
-            -t "${IMAGE}:${NAME}-${RUNNER_VERSION}-${DATE}" \
-            "${IMAGE}@${DIGEST}"
-          for tag in "$NAME" "$NAME-$RUNNER_VERSION" "$NAME-$RUNNER_VERSION-$DATE"; do
-            published=$(docker buildx imagetools inspect "${IMAGE}:${tag}" --format '{{json .Manifest}}' | jq -er '.digest')
-            [[ "$published" == "$DIGEST" ]] || { echo "wrong digest published for $tag" >&2; exit 1; }
-          done
+        run: .github/scripts/promote-image.sh

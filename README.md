@@ -39,7 +39,7 @@ rsync, wget, ssh, ping, dig, netcat.
 Each Linux tag also exists pinned:
 
 - `ubuntu-24.04-2.338.2`: moves only within that runner version
-- `ubuntu-24.04-2.338.2-20261113`: tracks the last successful build that day
+- `ubuntu-24.04-2.338.2-20261113`: never moves (the first successful publication on that date)
 
 `ubuntu-24.04-tools` and `ubuntu-26.04` use the same two suffixes. There is
 no `latest`: pick an Ubuntu release explicitly. New runs additionally publish
