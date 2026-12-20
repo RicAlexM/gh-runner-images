@@ -1,0 +1,64 @@
+name: One-time macOS registry migration
+
+on:
+  push:
+    branches: [ops/migrate-macos-artifacts]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: migrate-macos-artifacts
+  cancel-in-progress: false
+
+jobs:
+  copy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tag: macos-15
+            digest: sha256:342628c2eb4ba5d36ee2939ed35c4a3a9efb25da5ba6970c5443dd09073f5fc8
+          - tag: macos-26
+            digest: sha256:92c8819eca4d718485dafe0e486e9c4ff970f307366e087130f8d5a9baf8f5f5
+    steps:
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+        with:
+          version: 1.5.0
+
+      - name: Copy the existing artifact without modifying its manifest
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          GHCR_USER: ${{ github.actor }}
+          TAG: ${{ matrix.tag }}
+          EXPECTED_DIGEST: ${{ matrix.digest }}
+        run: |
+          set -euo pipefail
+          source=ghcr.io/aphelion-works/gh-runner-images
+          destination=ghcr.io/ricalexm/gh-runner-images
+          accept=application/vnd.oci.image.manifest.v1+json
+          original=$(oras manifest fetch --descriptor "$source:$TAG" | jq -er .digest)
+          [[ "$original" == "$EXPECTED_DIGEST" ]]
+
+          token=$(curl -fsS "https://ghcr.io/token?scope=repository:ricalexm/gh-runner-images:pull" | jq -er .token)
+          status=$(curl -sSI -o /dev/null -D "$RUNNER_TEMP/manifest-headers" -w '%{http_code}' \
+            -H "Authorization: Bearer $token" -H "Accept: $accept" \
+            "https://ghcr.io/v2/ricalexm/gh-runner-images/manifests/$TAG")
+          case "$status" in
+            200)
+              existing=$(awk 'tolower($1)=="docker-content-digest:" {gsub(/\r/, "", $2); print $2}' "$RUNNER_TEMP/manifest-headers")
+              [[ "$existing" == "$EXPECTED_DIGEST" ]] || { echo "Destination tag already points to a different digest" >&2; exit 1; }
+              ;;
+            404)
+              printf '%s' "$GHCR_TOKEN" | oras cp --to-username "$GHCR_USER" --to-password-stdin \
+                "$source@$EXPECTED_DIGEST" "$destination:$TAG"
+              ;;
+            *) echo "Unexpected destination status $status" >&2; exit 1 ;;
+          esac
+
+          copied=$(oras manifest fetch --descriptor "$destination:$TAG" | jq -er .digest)
+          [[ "$copied" == "$EXPECTED_DIGEST" ]]
+          echo "Verified public $destination:$TAG at $copied" >> "$GITHUB_STEP_SUMMARY"
