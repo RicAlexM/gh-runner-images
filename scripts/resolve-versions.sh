@@ -32,12 +32,18 @@ sha() {  # <release json> <asset name>
 
 runner="$(release actions/runner "${RUNNER_VERSION:+v${RUNNER_VERSION#v}}")"
 rv="$(jq -er '.tag_name' <<<"$runner")"; rv="${rv#v}"
+[[ "$rv" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad runner version" >&2; exit 1; }
 echo "RUNNER_VERSION=${rv}"
-echo "RUNNER_SHA256_AMD64=$(sha "$runner" "actions-runner-linux-x64-${rv}.tar.gz")"
-echo "RUNNER_SHA256_ARM64=$(sha "$runner" "actions-runner-linux-arm64-${rv}.tar.gz")"
+runner_amd64=$(sha "$runner" "actions-runner-linux-x64-${rv}.tar.gz")
+echo "RUNNER_SHA256_AMD64=$runner_amd64"
+runner_arm64=$(sha "$runner" "actions-runner-linux-arm64-${rv}.tar.gz")
+echo "RUNNER_SHA256_ARM64=$runner_arm64"
 
 yq="$(release mikefarah/yq "${YQ_VERSION:-}")"
 yv="$(jq -er '.tag_name' <<<"$yq")"
+[[ "$yv" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad yq version" >&2; exit 1; }
 echo "YQ_VERSION=${yv}"
-echo "YQ_SHA256_AMD64=$(sha "$yq" yq_linux_amd64)"
-echo "YQ_SHA256_ARM64=$(sha "$yq" yq_linux_arm64)"
+yq_amd64=$(sha "$yq" yq_linux_amd64)
+echo "YQ_SHA256_AMD64=$yq_amd64"
+yq_arm64=$(sha "$yq" yq_linux_arm64)
+echo "YQ_SHA256_ARM64=$yq_arm64"

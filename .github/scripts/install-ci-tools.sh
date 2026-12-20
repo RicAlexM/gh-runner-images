@@ -4,7 +4,7 @@
 # against its published SHA-256. Linux x86_64 and aarch64.
 #
 #   .ci-tools/bin    actionlint, hadolint, trivy   (added to GITHUB_PATH in Actions)
-#   The OS provides shellcheck (installed with apt if missing).
+#   The OS provides shellcheck and expect (installed with apt if missing).
 # Dependabot doesn't track these pins: bump them here.
 #
 # CI_TOOLS_UNAME and CI_TOOLS_DRY_RUN=1 let tests select an architecture and
@@ -72,8 +72,18 @@ fetch "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}
 tar -xzf "$tmp/trivy.tar.gz" -C "$BIN" trivy
 
 if ! command -v shellcheck >/dev/null || ! command -v expect >/dev/null; then
-  sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends shellcheck expect >/dev/null
+  apt_sources=()
+  # GitHub-hosted Ubuntu 24.04 also has unrelated vendor repositories.
+  # Only the official Ubuntu sources are needed for these two packages.
+  if [[ ${GITHUB_ACTIONS:-} == true && -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
+    apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+  fi
+  sudo apt-get "${apt_sources[@]}" -o APT::Update::Error-Mode=any update -qq
+  sudo apt-get "${apt_sources[@]}" install -y -qq --no-install-recommends shellcheck expect >/dev/null
 fi
+
+command -v expect >/dev/null
+command -v shellcheck >/dev/null
 
 if [[ -n "${GITHUB_PATH:-}" ]]; then echo "$BIN" >>"$GITHUB_PATH"; fi
 "$BIN/actionlint" -version | head -n 1
