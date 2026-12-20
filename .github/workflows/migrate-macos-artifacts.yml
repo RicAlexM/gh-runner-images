@@ -53,7 +53,11 @@ jobs:
               [[ "$existing" == "$EXPECTED_DIGEST" ]] || { echo "Destination tag already points to a different digest" >&2; exit 1; }
               ;;
             404)
-              printf '%s' "$GHCR_TOKEN" | oras cp --to-username "$GHCR_USER" --to-password-stdin \
+              printf '{"auths":{}}\n' > "$RUNNER_TEMP/anonymous-auth.json"
+              printf '%s' "$GHCR_TOKEN" | oras login ghcr.io --username "$GHCR_USER" --password-stdin \
+                --registry-config "$RUNNER_TEMP/destination-auth.json"
+              oras cp --from-registry-config "$RUNNER_TEMP/anonymous-auth.json" \
+                --to-registry-config "$RUNNER_TEMP/destination-auth.json" \
                 "$source@$EXPECTED_DIGEST" "$destination:$TAG"
               ;;
             *) echo "Unexpected destination status $status" >&2; exit 1 ;;
