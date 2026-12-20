@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a macOS runner VM and push it to ghcr.io/aphelion-works/gh-runner-images.
+# Build a macOS runner VM and push it to ghcr.io/ricalexm/gh-runner-images.
 #
 # GitHub-hosted runners cannot boot a macOS guest, so this runs on an Apple
 # Silicon Mac with Lume installed. The result is an OCI image in the same
@@ -22,7 +22,7 @@ set -euo pipefail
 tag=${1:-macos-15}
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 registry=ghcr.io
-org=aphelion-works
+org=ricalexm
 image_name=gh-runner-images
 # Checked weekly by scripts/check-macos-runner.sh. Bump this and runner_sha
 # together when that check reports a newer actions/runner release.

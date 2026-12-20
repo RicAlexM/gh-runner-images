@@ -47,7 +47,7 @@ RUN /tmp/install-tools.sh
 FROM variant-${VARIANT} AS image
 ARG IMAGE_OS=ubuntu24
 ARG RUNNER_VERSION
-LABEL org.opencontainers.image.source="https://github.com/Aphelion-Works/gh-runner-images" \
+LABEL org.opencontainers.image.source="https://github.com/RicAlexM/gh-runner-images" \
       org.opencontainers.image.description="Single-use GitHub Actions runner (official runner release, own Docker daemon, non-root jobs)" \
       io.github.actions.runner.version="${RUNNER_VERSION}"
 ENV RUNNER_MANUALLY_TRAP_SIG=1 \

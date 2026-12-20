@@ -1,6 +1,6 @@
 # gh-runner-images
 
-[![Images](https://github.com/Aphelion-Works/gh-runner-images/actions/workflows/images.yml/badge.svg)](https://github.com/Aphelion-Works/gh-runner-images/actions/workflows/images.yml)
+[![Images](https://github.com/RicAlexM/gh-runner-images/actions/workflows/images.yml/badge.svg)](https://github.com/RicAlexM/gh-runner-images/actions/workflows/images.yml)
 
 Container images for **single-use, self-hosted GitHub Actions runners**, built
 from GitHub's official [runner release](https://github.com/actions/runner/releases)
@@ -15,7 +15,14 @@ work and are wiped with the container. Jobs run as the non-root `runner` user
 
 ## Images
 
-`ghcr.io/aphelion-works/gh-runner-images:<tag>`, linux/amd64 and linux/arm64.
+`ghcr.io/ricalexm/gh-runner-images:<tag>`, linux/amd64 and linux/arm64.
+The registry namespace moved from `ghcr.io/aphelion-works/gh-runner-images`
+to `ghcr.io/ricalexm/gh-runner-images`. The former tags are retained during
+the migration. New packages start private in GHCR; once published, make the
+package public and verify anonymous pulls of the Linux and macOS tags before
+changing existing hosts. macOS tags must also be pushed to the new package
+from a Mac or copied from the existing public package.
+
 One tag is both architectures. A host pulls the image that matches its CPU:
 
 | Tag | Contents |
@@ -93,7 +100,7 @@ inside that.
 In `/etc/gh-runners/runners.conf` on the host:
 
 ```bash
-IMAGES="ghcr.io/aphelion-works/gh-runner-images:ubuntu-24.04-tools"
+IMAGES="ghcr.io/ricalexm/gh-runner-images:ubuntu-24.04-tools"
 ```
 
 Then refresh the image and restart the slots:
@@ -111,7 +118,7 @@ runners first.
 docker run --rm --privileged --mount type=volume,dst=/var/lib/docker \
   -e RUNNER_TOKEN=<registration token> -e ORG_NAME=Acme-Platform \
   -e EPHEMERAL=true -e DISABLE_AUTO_UPDATE=true -e START_DOCKER_SERVICE=true \
-  ghcr.io/aphelion-works/gh-runner-images:ubuntu-24.04-tools
+  ghcr.io/ricalexm/gh-runner-images:ubuntu-24.04-tools
 ```
 
 Get a registration token from
@@ -154,8 +161,8 @@ Every published Linux image carries signed build-provenance and SBOM
 attestations. The macOS VMs do not. Check a Linux image with:
 
 ```bash
-gh attestation verify oci://ghcr.io/aphelion-works/gh-runner-images:ubuntu-24.04-tools \
-  --owner Aphelion-Works
+gh attestation verify oci://ghcr.io/ricalexm/gh-runner-images:ubuntu-24.04-tools \
+  --owner RicAlexM
 ```
 
 ## Security

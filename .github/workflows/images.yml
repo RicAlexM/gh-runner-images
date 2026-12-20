@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  IMAGE: ghcr.io/aphelion-works/gh-runner-images
+  IMAGE: ghcr.io/ricalexm/gh-runner-images
 
 jobs:
   lint:
