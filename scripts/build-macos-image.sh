@@ -26,8 +26,8 @@ org=ricalexm
 image_name=gh-runner-images
 # Checked weekly by scripts/check-macos-runner.sh. Bump this and runner_sha
 # together when that check reports a newer actions/runner release.
-runner_version=2.338.2
-runner_sha=25a065af409ffa317ab4d5a3b614dd15fc9c40f2172bc1b35a1b1258e919a388
+runner_version=2.339.1
+runner_sha=7858ee3f0b31047857e4d2a5ab1858ac57dc585152033cc3c806434376826962
 password=${GH_RUNNERS_MACOS_PASSWORD:-lume}
 
 die() { printf 'build-macos-image: %s\n' "$*" >&2; exit 1; }
