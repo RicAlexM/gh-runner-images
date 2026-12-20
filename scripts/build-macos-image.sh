@@ -10,7 +10,7 @@
 #
 # macos-15 installs macOS 15.6.1 with Lume's sequoia preset and Xcode 26.3,
 # the newest Xcode that runs on macOS 15.6.1.
-# macos-26 installs macOS 26.6.2 with Lume's tahoe preset and Xcode 27.2,
+# macos-26 installs macOS 26.6.2 with Lume's tahoe preset and Xcode 27.3,
 # which requires macOS 26.6.
 # GH_RUNNERS_MACOS_IPSW overrides the restore image with a local file or a URL.
 # GH_RUNNERS_XCODE_XIP overrides the Xcode archive with a local file.
@@ -26,8 +26,8 @@ org=ricalexm
 image_name=gh-runner-images
 # Checked weekly by scripts/check-macos-runner.sh. Bump this and runner_sha
 # together when that check reports a newer actions/runner release.
-runner_version=2.338.2
-runner_sha=25a065af409ffa317ab4d5a3b614dd15fc9c40f2172bc1b35a1b1258e919a388
+runner_version=2.339.1
+runner_sha=7858ee3f0b31047857e4d2a5ab1858ac57dc585152033cc3c806434376826962
 password=${GH_RUNNERS_MACOS_PASSWORD:-lume}
 
 die() { printf 'build-macos-image: %s\n' "$*" >&2; exit 1; }
@@ -47,13 +47,13 @@ case $tag in
   macos-26)
     preset=tahoe
     default_ipsw=https://updates.cdn-apple.com/2026SummerFCS/fullrestores/140-75212/A2A24B94-1FC1-45A3-93F7-C51B02AF1F4D/UniversalMac_26.6.2_25G83_Restore.ipsw
-    # Xcode 27.2 (27B52). Requires macOS 26.6.
+    # Xcode 27.3 (27C47). Requires macOS 26.6.
     # Apple publishes one archive for this release, and it is not named Universal.
     macos_build=25G83
-    xcode_version=27.2
-    xcode_build=27B52
-    xcode_file=Xcode_27.2.xip
-    xcode_url=https://download.developer.apple.com/Developer_Tools/Xcode_27.2/Xcode_27.2.xip
+    xcode_version=27.3
+    xcode_build=27C47
+    xcode_file=Xcode_27.3.xip
+    xcode_url=https://download.developer.apple.com/Developer_Tools/Xcode_27.3/Xcode_27.3.xip
     ;;
   *) die "tag must be macos-15 or macos-26" ;;
 esac

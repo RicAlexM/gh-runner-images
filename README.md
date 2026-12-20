@@ -56,7 +56,7 @@ stored in git.
 
 | Tag | Guest |
 |---|---|
-| `macos-26` | macOS 26.6.2, Xcode 27.2 at `/Applications/Xcode.app`, the Actions runner, one job then shutdown. The published image still has the hand-installed Xcode 27.1 until it is rebuilt. |
+| `macos-26` | macOS 26.6.2, Xcode 27.3 at `/Applications/Xcode.app`, the Actions runner, one job then shutdown. The published image still has the hand-installed Xcode 27.1 until it is rebuilt. |
 | `macos-15` | macOS 15.6.1, Xcode 26.3 at `/Applications/Xcode.app`, the Actions runner, one job then shutdown. The same logged-in session as `macos-26`. Published without Xcode or that session until it is rebuilt. Xcode 27 requires macOS 26.6. |
 
 A signing certificate is not in the image. A job imports one, as on
@@ -224,4 +224,4 @@ Before pushing, it checks the installed OS build, Xcode version and build,
 and runner version. The build VM remains on disk for inspection and can be
 removed by its printed name after publication.
 `macos-15` gets Xcode 26.3, the newest release that runs on macOS 15.6.1.
-`macos-26` gets Xcode 27.2, which requires macOS 26.6.
+`macos-26` gets Xcode 27.3, which requires macOS 26.6.
