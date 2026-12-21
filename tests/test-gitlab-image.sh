@@ -8,6 +8,12 @@ name="gitlab-image-test-$$"
 net="$name-net"
 bad="$name-bad"
 cleanup() {
+  status=$?
+  if [[ $status -ne 0 ]]; then
+    docker logs "$name" >&2 || true
+    docker exec "$name" stat -c '%A %U %G %n' /var/run/docker.sock >&2 || true
+    docker exec "$name" id gitlab-runner >&2 || true
+  fi
   if [[ -n ${tunnel:-} ]]; then kill "$tunnel" 2>/dev/null || true; fi
   docker rm -fv "$name" "$bad" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
@@ -52,7 +58,7 @@ binding=$(docker port "$name" 22/tcp)
 port="${BASH_REMATCH[1]}"
 printf '[127.0.0.1]:%s %s\n' "$port" "$(cat "$tmp/host.pub")" >"$tmp/known_hosts"
 opts=(-o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$tmp/known_hosts" -o ConnectTimeout=5 -p "$port")
-ssh "${opts[@]}" -i "$tmp/client" gitlab-runner@127.0.0.1 'docker info >/dev/null'
+ssh "${opts[@]}" -i "$tmp/client" gitlab-runner@127.0.0.1 'test "$(id -gn)" = "$(stat -c %G /var/run/docker.sock)" && docker info >/dev/null'
 if ssh "${opts[@]}" -i "$tmp/unauthorized" gitlab-runner@127.0.0.1 true; then
   echo 'guest accepted an unauthorized key' >&2
   exit 1

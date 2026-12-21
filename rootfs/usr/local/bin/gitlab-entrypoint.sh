@@ -43,10 +43,13 @@ X11Forwarding no
 PermitTunnel no
 GatewayPorts no
 UsePAM yes
+LogLevel VERBOSE
 SSHD
 /usr/sbin/sshd -t -f "$run/sshd_config"
 
-dockerd --host=unix:///var/run/docker.sock --group=docker >"$run/docker.log" 2>&1 &
+# OpenSSH's forwarding process needs access to this guest-only socket.
+# Grant that access through the SSH account's primary group.
+dockerd --host=unix:///var/run/docker.sock --group=gitlab-runner >"$run/docker.log" 2>&1 &
 engine_pid=$!
 ssh_pid=
 cleanup() {
