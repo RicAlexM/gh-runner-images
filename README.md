@@ -46,6 +46,45 @@ no `latest`: pick an Ubuntu release explicitly. New runs additionally publish
 an immutable `<tag>-<runner-version>-<date>-<run-id>-<attempt>` tag. Per-architecture
 staging tags move on builds and are for the publishing workflow. The macOS tag has no suffix.
 
+### GitLab Linux instances
+
+`ghcr.io/ricalexm/gh-runner-images:gitlab-linux` is the separate Linux
+instance image for GitLab Runner's Docker Autoscaler. Its SSH user is
+`gitlab-runner`, and its Docker daemon has an independent filesystem and
+Unix socket. The Fleeting integration injects a fresh SSH authorized key
+and SSH host key before boot. No GitLab Runner registration or authentication
+token is passed to this instance. The job's containers are created by the
+guest's own Docker daemon and removed with the instance.
+
+This image requires a dedicated **Sysbox runtime** on the Linux host.
+Docker's standard rootless DinD container requires privileged execution, so
+it is unsuitable for this isolation model. Sysbox maps guest root to an
+unprivileged user namespace on the host and supports nested Docker without
+a privileged outer container or a host Docker socket. It is still a shared
+kernel system container rather than a hardware virtual machine.
+
+The Linux controller requires Docker Engine 28 or newer, Linux kernel
+6.3 or newer, and Sysbox CE 0.7.2 or newer on supported Ubuntu/Debian amd64
+or arm64 hosts with systemd and ID-mapped mount support. Sysbox 0.7.2 fixes
+host-file and mount-isolation vulnerabilities. The official [installation
+guide](https://github.com/nestybox/sysbox/blob/master/docs/user-guide/install-package.md)
+and [release checksums](https://github.com/nestybox/sysbox/releases/tag/v0.7.2)
+describe the host prerequisites. The host runtime must be installed and
+verified separately. The controller creates a dedicated bridge per lease
+and exposes SSH dynamically on host loopback only. It never falls back to
+a privileged container if Sysbox or nested Docker cannot start.
+
+`scripts/build.sh gitlab-linux` builds the image locally. On a compatible
+Sysbox host, run `tests/test-image.sh gh-runner-images:gitlab-linux gitlab-linux`
+to test nested Docker and authenticated SSH Unix socket forwarding. The
+separate GitLab image workflow runs these checks on amd64 and arm64 before
+publishing the tested manifests under the public tag. For an explicitly
+authorized same-repository pull request labeled `gitlab-pilot`, the workflow
+publishes a run-specific `gitlab-linux-pilot-<pr>-<run>-<attempt>` tag after
+both architectures pass the same checks. Use the reported digest for live
+pilot tests. Fork pull requests and unlabeled branches cannot publish, and
+only main can promote the public `gitlab-linux` tag.
+
 ### macOS
 
 macOS images are arm64 VMs, not containers. A Mac host pulls one with Lume

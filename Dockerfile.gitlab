@@ -1,0 +1,17 @@
+# syntax=docker/dockerfile:1
+# Isolated GitLab Docker Autoscaler instance. Requires Sysbox on the host.
+FROM ubuntu:24.04
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
+COPY --chmod=755 scripts/install-gitlab-linux.sh /tmp/
+RUN /tmp/install-gitlab-linux.sh
+COPY --chmod=755 rootfs/usr/local/bin/gitlab-entrypoint.sh /usr/local/bin/
+LABEL org.opencontainers.image.source="https://github.com/RicAlexM/gh-runner-images" \
+      org.opencontainers.image.description="Disposable GitLab Docker Autoscaler system container (SSH and isolated inner Docker)"
+EXPOSE 22
+HEALTHCHECK --interval=3s --timeout=3s --start-period=90s --retries=3 CMD ["bash", "-c", "test -f /run/gh-runners-gitlab/ready && docker info >/dev/null 2>&1"]
+# Sysbox maps guest root to unprivileged host IDs; root runs the inner
+# Docker daemon and SSH server, and the manager authenticates as gitlab-runner.
+# hadolint ignore=DL3002
+USER 0
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/gitlab-entrypoint.sh"]

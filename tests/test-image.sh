@@ -11,6 +11,9 @@ cd "$(dirname "$0")"
 
 IMAGE="${1:?usage: tests/test-image.sh <image> [base|tools]}"
 VARIANT="${2:-base}"
+if [[ "$VARIANT" == gitlab-linux ]]; then
+  exec ./test-gitlab-image.sh "$IMAGE"
+fi
 FAILS=0
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
