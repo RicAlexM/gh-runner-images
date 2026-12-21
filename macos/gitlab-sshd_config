@@ -1,0 +1,21 @@
+# A dedicated, ephemeral key-only SSH endpoint. The default macOS SSH
+# service remains disabled; bootstrap must install the instance's host key
+# and authorized public key before this daemon can start.
+Port 2222
+AddressFamily inet
+HostKey /var/db/gh-runners/gitlab/ssh_host_key
+AuthorizedKeysFile /var/db/gh-runners/gitlab/authorized_keys
+AuthenticationMethods publickey
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+PermitRootLogin no
+AllowUsers lume
+DisableForwarding yes
+PermitTunnel no
+StrictModes yes
+UsePAM yes
+PidFile /var/run/gh-runners-gitlab-sshd.pid
+ForceCommand /usr/local/lib/gh-runners/gitlab-shell.sh
+Subsystem sftp /usr/libexec/sftp-server

@@ -7,6 +7,8 @@
 #
 #   scripts/build-macos-image.sh macos-15
 #   scripts/build-macos-image.sh macos-26
+#   scripts/build-macos-image.sh macos-15-gitlab
+#   scripts/build-macos-image.sh macos-26-gitlab
 #
 # macos-15 installs macOS 15.6.1 with Lume's sequoia preset and Xcode 26.3,
 # the newest Xcode that runs on macOS 15.6.1.
@@ -30,11 +32,24 @@ image_name=gh-runner-images
 # together when that check reports a newer actions/runner release.
 runner_version=2.339.1
 runner_sha=7858ee3f0b31047857e4d2a5ab1858ac57dc585152033cc3c806434376826962
+# The GitLab helper executes cache/artifact commands inside the ephemeral
+# guest. It never registers as a second manager.
+gitlab_runner_version=${GH_RUNNERS_GITLAB_RUNNER_VERSION:-19.7.0}
+gitlab_runner_sha=${GH_RUNNERS_GITLAB_RUNNER_SHA256:-}
+if [[ -z $gitlab_runner_sha && $gitlab_runner_version == 19.7.0 ]]; then
+  gitlab_runner_sha=805456f26b95b4ea936ded84688e56abafe882ab25acdaedf7ca7d8b3042c521
+fi
 password=${GH_RUNNERS_MACOS_PASSWORD:-lume}
+provider=github
+base_tag=$tag
+if [[ $tag == *-gitlab ]]; then
+  provider=gitlab
+  base_tag=${tag%-gitlab}
+fi
 
 die() { printf 'build-macos-image: %s\n' "$*" >&2; exit 1; }
 
-case $tag in
+case $base_tag in
   macos-15)
     preset=sequoia
     default_ipsw=https://updates.cdn-apple.com/2025SummerFCS/fullrestores/093-10809/CFD6DD38-DAF0-40DA-854F-31AAD1294C6F/UniversalMac_15.6.1_24G90_Restore.ipsw
@@ -57,7 +72,7 @@ case $tag in
     xcode_file=Xcode_27.3.xip
     xcode_url=https://download.developer.apple.com/Developer_Tools/Xcode_27.3/Xcode_27.3.xip
     ;;
-  *) die "tag must be macos-15 or macos-26" ;;
+  *) die "tag must be macos-15, macos-26, macos-15-gitlab or macos-26-gitlab" ;;
 esac
 ipsw=${GH_RUNNERS_MACOS_IPSW:-$default_ipsw}
 
@@ -125,11 +140,23 @@ cleanup() {
 }
 trap cleanup EXIT
 
-archive="${share}/actions-runner-osx-arm64-${runner_version}.tar.gz"
-curl -fsSL -o "$archive" \
-  "https://github.com/actions/runner/releases/download/v${runner_version}/actions-runner-osx-arm64-${runner_version}.tar.gz"
-got=$(shasum -a 256 "$archive")
-[[ ${got%% *} == "$runner_sha" ]] || die "runner archive does not match its published SHA-256"
+if [[ $provider == github ]]; then
+  archive="${share}/actions-runner-osx-arm64-${runner_version}.tar.gz"
+  curl -fsSL -o "$archive" \
+    "https://github.com/actions/runner/releases/download/v${runner_version}/actions-runner-osx-arm64-${runner_version}.tar.gz"
+  got=$(shasum -a 256 "$archive")
+  [[ ${got%% *} == "$runner_sha" ]] || die "runner archive does not match its published SHA-256"
+  expected_version=$runner_version
+else
+  [[ $gitlab_runner_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $gitlab_runner_sha =~ ^[a-f0-9]{64}$ ]] \
+    || die "set an explicit GitLab Runner version and SHA-256 for a non-default helper"
+  archive="${share}/gitlab-runner"
+  curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -o "$archive" \
+    "https://gitlab-runner-downloads.s3.amazonaws.com/v${gitlab_runner_version}/binaries/gitlab-runner-darwin-arm64"
+  got=$(shasum -a 256 "$archive")
+  [[ ${got%% *} == "$gitlab_runner_sha" ]] || die "GitLab Runner helper does not match its published SHA-256"
+  expected_version=$gitlab_runner_version
+fi
 printf 'installing Xcode %s\n' "$xcode_version"
 xip=${GH_RUNNERS_XCODE_XIP:-}
 if [[ -z $xip ]]; then
@@ -145,10 +172,17 @@ if [[ -z $xip ]]; then
 fi
 [[ -f $xip ]] || die "Xcode archive ${xip} does not exist"
 cp "$xip" "${share}/${xcode_file}"
-install -m 0755 "${root}/macos/start-runner.sh" "${share}/start-runner.sh"
+if [[ $provider == github ]]; then
+  install -m 0755 "${root}/macos/start-runner.sh" "${share}/start-runner.sh"
+  install -m 0644 "${root}/macos/io.gh-runners.guest.plist" "${share}/io.gh-runners.guest.plist"
+else
+  install -m 0755 "${root}/macos/start-gitlab.sh" "${share}/start-gitlab.sh"
+  install -m 0755 "${root}/macos/gitlab-shell.sh" "${share}/gitlab-shell.sh"
+  install -m 0644 "${root}/macos/gitlab-sshd_config" "${share}/gitlab-sshd_config"
+  install -m 0644 "${root}/macos/io.gh-runners.gitlab.guest.plist" "${share}/io.gh-runners.gitlab.guest.plist"
+fi
 install -m 0755 "${root}/macos/skip-setup-assistant.sh" "${share}/skip-setup-assistant.sh"
 install -m 0755 "${root}/macos/enable-automation.sh" "${share}/enable-automation.sh"
-install -m 0644 "${root}/macos/io.gh-runners.guest.plist" "${share}/io.gh-runners.guest.plist"
 
 printf 'creating %s from %s (%s)\n' "$vm" "$ipsw" "$preset"
 # Create and set up in two steps. `lume create --unattended` deletes the VM
@@ -220,23 +254,30 @@ DISPLAY=dummy SSH_ASKPASS="$askpass" SSH_ASKPASS_REQUIRE=force \
   GH_RUNNERS_MACOS_PASSWORD="$password" \
   ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$known" \
   -o PreferredAuthentications=password -o PubkeyAuthentication=no \
-  "lume@${ip}" "GH_RUNNERS_MACOS_PASSWORD=${quoted} bash -s -- ${macos_build} ${xcode_version} ${xcode_build} ${runner_version}" <<'REMOTE' | tee "$guest_log"
+  "lume@${ip}" "GH_RUNNERS_MACOS_PASSWORD=${quoted} bash -s -- ${macos_build} ${xcode_version} ${xcode_build} ${expected_version} ${provider}" <<'REMOTE' | tee "$guest_log"
 set -euo pipefail
 expected_os=$1
 expected_xcode=$2
 expected_xcode_build=$3
 expected_runner=$4
+provider=$5
 [[ $(sw_vers -buildVersion) == "$expected_os" ]] || { printf 'unexpected macOS build\n' >&2; exit 1; }
 share="/Volumes/My Shared Files"
 if [[ -d ${share}/share ]]; then
   share="${share}/share"
 fi
+runner_mounted() {
+  if [[ $provider == github ]]; then
+    compgen -G "${share}/actions-runner-osx-arm64-"*.tar.gz >/dev/null
+  else
+    [[ -s ${share}/gitlab-runner ]]
+  fi
+}
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-  [[ -d $share ]] && compgen -G "${share}/actions-runner-osx-arm64-"*.tar.gz >/dev/null && break
+  [[ -d $share ]] && runner_mounted && break
   sleep 2
 done
-compgen -G "${share}/actions-runner-osx-arm64-"*.tar.gz >/dev/null \
-  || { printf 'runner archive is not mounted\n' >&2; exit 1; }
+runner_mounted || { printf 'runner binary is not mounted\n' >&2; exit 1; }
 compgen -G "${share}/Xcode_"*.xip >/dev/null \
   || { printf 'Xcode archive is not mounted\n' >&2; exit 1; }
 as_root() {
@@ -246,13 +287,22 @@ as_root() {
     printf '%s\n' "$GH_RUNNERS_MACOS_PASSWORD" | sudo -S -p '' "$@"
   fi
 }
-install -d -o lume -g staff /Users/lume/actions-runner
-tar -xzf "${share}/actions-runner-osx-arm64-"*.tar.gz -C /Users/lume/actions-runner
-chown -R lume:staff /Users/lume/actions-runner
 as_root install -d /usr/local/lib/gh-runners
-as_root install -m 0755 "${share}/start-runner.sh" /usr/local/lib/gh-runners/start-runner.sh
 install -d -m 0755 /Users/lume/Library/LaunchAgents /Users/lume/Library/Logs
-install -m 0644 "${share}/io.gh-runners.guest.plist" /Users/lume/Library/LaunchAgents/io.gh-runners.guest.plist
+if [[ $provider == github ]]; then
+  install -d -o lume -g staff /Users/lume/actions-runner
+  tar -xzf "${share}/actions-runner-osx-arm64-"*.tar.gz -C /Users/lume/actions-runner
+  chown -R lume:staff /Users/lume/actions-runner
+  as_root install -m 0755 "${share}/start-runner.sh" /usr/local/lib/gh-runners/start-runner.sh
+  install -m 0644 "${share}/io.gh-runners.guest.plist" /Users/lume/Library/LaunchAgents/io.gh-runners.guest.plist
+else
+  as_root install -d /usr/local/bin
+  as_root install -m 0755 "${share}/gitlab-runner" /usr/local/bin/gitlab-runner
+  as_root install -m 0755 "${share}/start-gitlab.sh" /usr/local/lib/gh-runners/start-gitlab.sh
+  as_root install -m 0755 "${share}/gitlab-shell.sh" /usr/local/lib/gh-runners/gitlab-shell.sh
+  as_root install -m 0644 "${share}/gitlab-sshd_config" /usr/local/lib/gh-runners/gitlab-sshd_config
+  install -m 0644 "${share}/io.gh-runners.gitlab.guest.plist" /Users/lume/Library/LaunchAgents/io.gh-runners.gitlab.guest.plist
+fi
 # as_root feeds sudo its own stdin, so the sudoers line has to be a file.
 printf 'lume ALL=(ALL) NOPASSWD: ALL\n' > /tmp/lume-sudoers
 as_root install -m 0440 /tmp/lume-sudoers /etc/sudoers.d/lume
@@ -304,8 +354,21 @@ xcode_info=$(xcodebuild -version)
 printf '%s\n' "$xcode_info"
 [[ "$xcode_info" == "Xcode $expected_xcode"$'\n'"Build version $expected_xcode_build" ]] \
   || { printf 'unexpected Xcode version or build\n' >&2; exit 1; }
-[[ $(/Users/lume/actions-runner/bin/Runner.Listener --version) == "$expected_runner" ]] \
-  || { printf 'unexpected runner version\n' >&2; exit 1; }
+if [[ $provider == github ]]; then
+  [[ $(/Users/lume/actions-runner/bin/Runner.Listener --version) == "$expected_runner" ]] \
+    || { printf 'unexpected runner version\n' >&2; exit 1; }
+else
+  [[ $(/usr/local/bin/gitlab-runner --version | awk '$1=="Version:" {print $2}') == "$expected_runner" ]] \
+    || { printf 'unexpected GitLab Runner helper version\n' >&2; exit 1; }
+  # Seal the image before shutdown. Never expose the known setup password
+  # on the network after cloning. The dedicated endpoint is started only by
+  # the Aqua bootstrap agent after obtaining new per-instance keys.
+  printf 'DenyUsers *\n' >/tmp/gh-runners-disabled-sshd.conf
+  as_root install -m 0644 /tmp/gh-runners-disabled-sshd.conf /etc/ssh/sshd_config
+  rm -f /tmp/gh-runners-disabled-sshd.conf
+  as_root launchctl disable system/com.openssh.sshd
+  rm -f /Users/lume/.ssh/authorized_keys
+fi
 printf 'guest setup complete\n'
 as_root shutdown -h +1
 REMOTE

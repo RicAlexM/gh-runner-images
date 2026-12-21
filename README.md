@@ -188,6 +188,30 @@ gh attestation verify oci://ghcr.io/ricalexm/gh-runner-images:ubuntu-24.04-tools
   they run.
 - **Reporting:** see [SECURITY.md](SECURITY.md) to report a vulnerability.
 
+### GitLab CI macOS guest variants
+
+The opt-in `macos-15-gitlab` and `macos-26-gitlab` templates are for the
+GitLab Instance executor. Build on the Apple Silicon Mac with Lume and Xcode
+archives available, just like the GitHub guest images:
+
+```bash
+scripts/build-macos-image.sh macos-26-gitlab
+scripts/build-macos-image.sh macos-15-gitlab
+```
+
+They include the pinned GitLab Runner v19.7.0 binary for in-guest cache and
+artifact helper operations. The controller runs the GitLab manager separately.
+For a self-managed GitLab instance requiring a different compatible helper,
+set both `GH_RUNNERS_GITLAB_RUNNER_VERSION` and
+`GH_RUNNERS_GITLAB_RUNNER_SHA256` to its release version and published checksum.
+
+These variants have their own Aqua startup agent and a key-only SSH daemon on
+TCP port 2222. The default macOS remote-login service is disabled when the
+image is sealed. The controller supplies fresh per-instance SSH keys through
+an isolated read-only Lume bootstrap share. No GitLab manager registration,
+API token, or reusable SSH credentials are baked into the image. A live Mac
+pilot is needed to validate graphical XCTest through the Instance executor.
+
 ## Development
 
 Building needs Docker. Testing also needs network access, to pull busybox for
