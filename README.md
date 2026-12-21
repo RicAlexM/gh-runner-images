@@ -207,6 +207,7 @@ shellcheck -S style scripts/*.sh tests/*.sh tests/fake-runner/*.sh rootfs/usr/lo
 tests/check-macos-runner.sh
 tests/check-macos-xcode.sh
 tests/check-macos-guest.sh
+tests/check-macos-publish.sh
 ```
 
 ```bash
@@ -225,3 +226,18 @@ and runner version. The build VM remains on disk for inspection and can be
 removed by its printed name after publication.
 `macos-15` gets Xcode 26.3, the newest release that runs on macOS 15.6.1.
 `macos-26` gets Xcode 27.3, which requires macOS 26.6.
+
+When building on a production Mac with the local image recovery commands
+installed and the image configured, opt into verified local import:
+
+```bash
+GH_RUNNERS_IMPORT_LOCAL=1 scripts/build-macos-image.sh macos-26
+```
+
+The builder holds the current local template just before publication, then
+calls the controller to verify the fresh local VM against the public OCI
+manifest and promote its clone. This avoids downloading the published disk.
+If publication or import fails, the previous template stays held. After
+successful publication, retry `sudo gh-runners image import <image> <build-vm>`
+with the printed VM name, or use `sudo gh-runners image resume <image>` to
+allow ordinary registry refreshes again.
