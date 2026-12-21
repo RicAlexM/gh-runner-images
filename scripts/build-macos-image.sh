@@ -17,6 +17,8 @@
 # The Mac that runs this must support that release.
 # Push uses GHCR_USER and GHCR_TOKEN. When GHCR_TOKEN is empty and gh is
 # logged in, the script uses that token and does not print it.
+# GH_RUNNERS_IMPORT_LOCAL=1 imports the verified local VM into gh-runners
+# after publishing, without downloading the VM from GHCR.
 set -euo pipefail
 
 tag=${1:-macos-15}
@@ -63,6 +65,11 @@ ipsw=${GH_RUNNERS_MACOS_IPSW:-$default_ipsw}
 command -v lume >/dev/null || die "lume is not installed (https://cua.ai/docs/lume)"
 command -v ssh >/dev/null || die "ssh is required"
 [[ $tag =~ ^[A-Za-z0-9._-]+$ ]] || die "tag must be letters, numbers, dots, or dashes"
+if [[ ${GH_RUNNERS_IMPORT_LOCAL:-0} == 1 ]]; then
+  runner_bin=$(command -v gh-runners) || die "local import requires an installed gh-runners controller"
+  sudo "$runner_bin" image status "${registry}/${org}/${image_name}:${tag}" >/dev/null \
+    || die "local import requires a compatible controller and configured image"
+fi
 
 # Build under a fresh local name so the existing template and running
 # jobs can remain available while the new guest is installed.
@@ -319,18 +326,5 @@ if kill -0 "$lume_pid" 2>/dev/null; then
 fi
 wait "$lume_pid" 2>/dev/null || true
 
-user=${GHCR_USER:-}
-token=${GHCR_TOKEN:-}
-if [[ -z $token ]] && command -v gh >/dev/null; then
-  token=$(gh auth token)
-  if [[ -z $user ]]; then
-    user=$(gh api user --jq .login)
-  fi
-fi
-[[ -n $user && -n $token ]] || die "set GHCR_USER and GHCR_TOKEN, or log in with gh"
-# lume 0.7 reads the registry login from the environment. It has no
-# --username or --password flags.
-GHCR_USERNAME="$user" GHCR_TOKEN="$token" \
-  lume push "$vm" "${image_name}:${tag}" \
-  --registry "$registry" --organization "$org"
-printf 'pushed %s/%s/%s:%s from %s\n' "$registry" "$org" "$image_name" "$tag" "$vm"
+bash "$root/scripts/publish-macos-image.sh" \
+  "$registry" "$org" "$image_name" "$tag" "$vm"
