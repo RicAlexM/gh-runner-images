@@ -16,6 +16,8 @@
 # which requires macOS 26.6.
 # GH_RUNNERS_MACOS_IPSW overrides the restore image with a local file or a URL.
 # GH_RUNNERS_XCODE_XIP overrides the Xcode archive with a local file.
+# GH_RUNNERS_MACOS_BASE_VM reuses an original stopped GitHub build VM for
+# the matching GitLab variant. Its OS and Xcode pins must already match.
 # The Mac that runs this must support that release.
 # Push uses GHCR_USER and GHCR_TOKEN. When GHCR_TOKEN is empty and gh is
 # logged in, the script uses that token and does not print it.
@@ -75,6 +77,9 @@ case $base_tag in
   *) die "tag must be macos-15, macos-26, macos-15-gitlab or macos-26-gitlab" ;;
 esac
 ipsw=${GH_RUNNERS_MACOS_IPSW:-$default_ipsw}
+base_vm=${GH_RUNNERS_MACOS_BASE_VM:-}
+reuse_base=0
+base_identifier=""
 
 [[ $(uname -s) == Darwin ]] || die "macOS images are built on a Mac"
 command -v lume >/dev/null || die "lume is not installed (https://cua.ai/docs/lume)"
@@ -110,20 +115,47 @@ if have_vm; then
   die "build VM ${vm} already exists"
 fi
 
-if [[ $ipsw == http://* ]]; then
-  die "restore image URL must use HTTPS"
+if [[ -n $base_vm ]]; then
+  [[ $provider == gitlab ]] || die "base VM reuse is only supported for GitLab variants"
+  [[ $base_vm == "${base_tag}-build-"* && ${base_vm#"${base_tag}-build-"} != "" && $base_vm =~ ^[A-Za-z0-9._-]+$ ]] \
+    || die "base VM must be an original ${base_tag}-build-* VM, never a runtime guest or managed template"
+  # Lume 0.7.2 returns a one-element array from get; later versions may
+  # return an object. Only a stopped, exactly named source is accepted.
+  base_identifier=$(lume get "$base_vm" --format json | python3 -c '
+import json, re, sys
+obj = json.load(sys.stdin)
+if isinstance(obj, list) and len(obj) == 1:
+    obj = obj[0]
+if not isinstance(obj, dict):
+    sys.exit(1)
+values = {str(k).lower(): v for k, v in obj.items()}
+state = values.get("status", values.get("state", ""))
+identifier = values.get("machineidentifier", "")
+if (values.get("name") != sys.argv[1]
+        or not isinstance(state, str) or state.lower() not in {"stopped", "exited"}
+        or not isinstance(identifier, str) or not re.fullmatch(r"[A-Za-z0-9+/=]+", identifier)):
+    sys.exit(1)
+print(identifier)
+' "$base_vm") || die "base VM must exist, be stopped and report its original machine identifier"
+  reuse_base=1
 fi
-if [[ $ipsw == https://* ]]; then
-  cache="${HOME}/.cache/gh-runners"
-  mkdir -p "$cache"
-  dest="${cache}/${ipsw##*/}"
-  if [[ ! -f $dest ]]; then
-    printf 'downloading %s\n' "${ipsw##*/}"
-    curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fL --retry 5 -C - -o "${dest}.partial" "$ipsw" \
-      || die "could not download restore image ${ipsw##*/}"
-    mv "${dest}.partial" "$dest"
+
+if [[ $reuse_base == 0 ]]; then
+  if [[ $ipsw == http://* ]]; then
+    die "restore image URL must use HTTPS"
   fi
-  ipsw=$dest
+  if [[ $ipsw == https://* ]]; then
+    cache="${HOME}/.cache/gh-runners"
+    mkdir -p "$cache"
+    dest="${cache}/${ipsw##*/}"
+    if [[ ! -f $dest ]]; then
+      printf 'downloading %s\n' "${ipsw##*/}"
+      curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fL --retry 5 -C - -o "${dest}.partial" "$ipsw" \
+        || die "could not download restore image ${ipsw##*/}"
+      mv "${dest}.partial" "$dest"
+    fi
+    ipsw=$dest
+  fi
 fi
 
 work=$(mktemp -d)
@@ -157,21 +189,27 @@ else
   [[ ${got%% *} == "$gitlab_runner_sha" ]] || die "GitLab Runner helper does not match its published SHA-256"
   expected_version=$gitlab_runner_version
 fi
-printf 'installing Xcode %s\n' "$xcode_version"
-xip=${GH_RUNNERS_XCODE_XIP:-}
-if [[ -z $xip ]]; then
-  cache="${HOME}/.cache/gh-runners"
-  mkdir -p "$cache"
-  xip="${cache}/${xcode_file}"
-  if [[ ! -f $xip ]]; then
-    printf 'downloading %s\n' "$xcode_file"
-    curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fL --retry 5 -o "${xip}.partial" "$xcode_url" \
-      || die "could not download ${xcode_file}. Save the archive from a signed-in Apple developer session and set GH_RUNNERS_XCODE_XIP."
-    mv "${xip}.partial" "$xip"
+if [[ $reuse_base == 0 ]]; then
+  printf 'installing Xcode %s\n' "$xcode_version"
+  xip=${GH_RUNNERS_XCODE_XIP:-}
+  if [[ -z $xip ]]; then
+    cache="${HOME}/.cache/gh-runners"
+    mkdir -p "$cache"
+    xip="${cache}/${xcode_file}"
+    if [[ ! -f $xip ]]; then
+      printf 'downloading %s\n' "$xcode_file"
+      curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fL --retry 5 -o "${xip}.partial" "$xcode_url" \
+        || die "could not download ${xcode_file}. Save the archive from a signed-in Apple developer session and set GH_RUNNERS_XCODE_XIP."
+      mv "${xip}.partial" "$xip"
+    fi
   fi
+  [[ -f $xip ]] || die "Xcode archive ${xip} does not exist"
+  cp "$xip" "${share}/${xcode_file}"
+else
+  printf 'reusing Xcode %s from the stopped base VM; verifying its build in the clone\n' "$xcode_version"
+  install -m 0755 "${root}/macos/check-pristine-github.sh" "${share}/check-pristine-github.sh"
 fi
-[[ -f $xip ]] || die "Xcode archive ${xip} does not exist"
-cp "$xip" "${share}/${xcode_file}"
+
 if [[ $provider == github ]]; then
   install -m 0755 "${root}/macos/start-runner.sh" "${share}/start-runner.sh"
   install -m 0644 "${root}/macos/io.gh-runners.guest.plist" "${share}/io.gh-runners.guest.plist"
@@ -184,13 +222,21 @@ fi
 install -m 0755 "${root}/macos/skip-setup-assistant.sh" "${share}/skip-setup-assistant.sh"
 install -m 0755 "${root}/macos/enable-automation.sh" "${share}/enable-automation.sh"
 
-printf 'creating %s from %s (%s)\n' "$vm" "$ipsw" "$preset"
-# Create and set up in two steps. `lume create --unattended` deletes the VM
-# when its own SSH client cannot log in. That client can time out even after
-# the guest is listening, so a failed check must leave the disk in place.
-# The system ssh below is what decides whether setup worked.
-lume create "$vm" --ipsw "$ipsw" --cpu 4 --memory 8GB
-lume setup "$vm" --unattended "$preset" || true
+if [[ $reuse_base == 1 ]]; then
+  printf 'cloning stopped base %s to %s\n' "$base_vm" "$vm"
+  lume clone "$base_vm" "$vm"
+  # As with runner clones, retain the original machine identity to avoid
+  # presenting Setup Assistant on the new VM. Never mutate the source.
+  lume set "$vm" --machine-identifier "$base_identifier"
+else
+  printf 'creating %s from %s (%s)\n' "$vm" "$ipsw" "$preset"
+  # Create and set up in two steps. `lume create --unattended` deletes the VM
+  # when its own SSH client cannot log in. That client can time out even after
+  # the guest is listening, so a failed check must leave the disk in place.
+  # The system ssh below is what decides whether setup worked.
+  lume create "$vm" --ipsw "$ipsw" --cpu 4 --memory 8GB
+  lume setup "$vm" --unattended "$preset" || true
+fi
 
 askpass="${work}/askpass"
 cat >"$askpass" <<'EOF'
@@ -199,7 +245,11 @@ printf '%s\n' "$GH_RUNNERS_MACOS_PASSWORD"
 EOF
 chmod 0700 "$askpass"
 
-lume run "$vm" --display none --vnc disabled --shared-dir "$share" &
+runtime_share=$share
+if [[ $reuse_base == 1 ]]; then
+  runtime_share="${share}:ro"
+fi
+lume run "$vm" --display none --vnc disabled --shared-dir "$runtime_share" &
 lume_pid=$!
 ip=""
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
@@ -242,7 +292,12 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18; do
   fi
   sleep 10
 done
-[[ $ready -eq 1 ]] || die "VM ${vm} did not accept ssh"
+if [[ $ready -ne 1 ]]; then
+  if [[ $reuse_base == 1 ]]; then
+    die "base clone did not accept SSH; use its original GH_RUNNERS_MACOS_PASSWORD or build the GitLab variant fresh"
+  fi
+  die "VM ${vm} did not accept ssh"
+fi
 quoted=$(printf '%q' "$password")
 guest_log="${work}/guest.log"
 # The lume user can write its home directory, including its LaunchAgents.
@@ -254,13 +309,14 @@ DISPLAY=dummy SSH_ASKPASS="$askpass" SSH_ASKPASS_REQUIRE=force \
   GH_RUNNERS_MACOS_PASSWORD="$password" \
   ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$known" \
   -o PreferredAuthentications=password -o PubkeyAuthentication=no \
-  "lume@${ip}" "GH_RUNNERS_MACOS_PASSWORD=${quoted} bash -s -- ${macos_build} ${xcode_version} ${xcode_build} ${expected_version} ${provider}" <<'REMOTE' | tee "$guest_log"
+  "lume@${ip}" "GH_RUNNERS_MACOS_PASSWORD=${quoted} bash -s -- ${macos_build} ${xcode_version} ${xcode_build} ${expected_version} ${provider} ${reuse_base}" <<'REMOTE' | tee "$guest_log"
 set -euo pipefail
 expected_os=$1
 expected_xcode=$2
 expected_xcode_build=$3
 expected_runner=$4
 provider=$5
+reuse_base=$6
 [[ $(sw_vers -buildVersion) == "$expected_os" ]] || { printf 'unexpected macOS build\n' >&2; exit 1; }
 share="/Volumes/My Shared Files"
 if [[ -d ${share}/share ]]; then
@@ -278,8 +334,10 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
   sleep 2
 done
 runner_mounted || { printf 'runner binary is not mounted\n' >&2; exit 1; }
-compgen -G "${share}/Xcode_"*.xip >/dev/null \
-  || { printf 'Xcode archive is not mounted\n' >&2; exit 1; }
+if [[ $reuse_base == 0 ]]; then
+  compgen -G "${share}/Xcode_"*.xip >/dev/null \
+    || { printf 'Xcode archive is not mounted\n' >&2; exit 1; }
+fi
 as_root() {
   if sudo -n true >/dev/null 2>&1; then
     sudo -n "$@"
@@ -287,6 +345,44 @@ as_root() {
     printf '%s\n' "$GH_RUNNERS_MACOS_PASSWORD" | sudo -S -p '' "$@"
   fi
 }
+verify_xcode() {
+  local xcode_info
+  xcode_info=$(xcodebuild -version)
+  printf '%s\n' "$xcode_info"
+  [[ "$xcode_info" == "Xcode $expected_xcode"$'\n'"Build version $expected_xcode_build" ]] \
+    || { printf 'unexpected Xcode version or build\n' >&2; return 1; }
+}
+if [[ $reuse_base == 1 ]]; then
+  # The source is an original build VM, never a previously used runner.
+  # Boot only its clone, with a share containing no JIT configuration.
+  [[ $(xcode-select -p) == /Applications/Xcode.app/Contents/Developer ]] \
+    || { printf 'unexpected Xcode developer directory in base VM\n' >&2; exit 1; }
+  verify_xcode
+  pristine="${share}/check-pristine-github.sh"
+  "$pristine" /Users/lume/actions-runner
+  github_agent=/Users/lume/Library/LaunchAgents/io.gh-runners.guest.plist
+  github_start=/usr/local/lib/gh-runners/start-runner.sh
+  [[ -f $github_agent && ! -L $github_agent && -f $github_start && ! -L $github_start ]] \
+    || { printf 'original GitHub launch agent or bootstrap is missing\n' >&2; exit 1; }
+  if pgrep -x Runner.Listener >/dev/null 2>&1 || pgrep -x Runner.Worker >/dev/null 2>&1; then
+    printf 'base clone already has an active GitHub runner\n' >&2
+    exit 1
+  fi
+  agent="gui/$(id -u)/io.gh-runners.guest"
+  if as_root launchctl print "$agent" >/dev/null 2>&1; then
+    as_root launchctl bootout "$agent"
+  fi
+  # Recheck after bootout before deleting anything in the clone. Never
+  # remove a registered/used runner and accidentally republish its state.
+  "$pristine" /Users/lume/actions-runner
+  if pgrep -x Runner.Listener >/dev/null 2>&1 || pgrep -x Runner.Worker >/dev/null 2>&1; then
+    printf 'GitHub runner did not stop in base clone\n' >&2
+    exit 1
+  fi
+  rm -f "$github_agent"
+  as_root rm -f "$github_start"
+  as_root rm -rf /Users/lume/actions-runner
+fi
 as_root install -d /usr/local/lib/gh-runners
 install -d -m 0755 /Users/lume/Library/LaunchAgents /Users/lume/Library/Logs
 if [[ $provider == github ]]; then
@@ -343,17 +439,17 @@ as_root defaults write /Library/Preferences/com.apple.SoftwareUpdate Automatical
 as_root defaults write /Library/Preferences/com.apple.SoftwareUpdate CriticalUpdateInstall -bool false
 defaults write com.apple.CrashReporter DialogType none
 as_root defaults write /Library/Preferences/com.apple.CrashReporter DialogType none
-cd /Users/lume
-xip --expand "${share}/Xcode_"*.xip
-[[ -d /Users/lume/Xcode.app ]] || { printf 'xip did not produce Xcode.app\n' >&2; exit 1; }
-as_root mv /Users/lume/Xcode.app /Applications/Xcode.app
-as_root xcode-select -s /Applications/Xcode.app
-as_root xcodebuild -license accept
-as_root xcodebuild -runFirstLaunch
-xcode_info=$(xcodebuild -version)
-printf '%s\n' "$xcode_info"
-[[ "$xcode_info" == "Xcode $expected_xcode"$'\n'"Build version $expected_xcode_build" ]] \
-  || { printf 'unexpected Xcode version or build\n' >&2; exit 1; }
+if [[ $reuse_base == 0 ]]; then
+  cd /Users/lume
+  xip --expand "${share}/Xcode_"*.xip
+  [[ -d /Users/lume/Xcode.app ]] || { printf 'xip did not produce Xcode.app\n' >&2; exit 1; }
+  as_root mv /Users/lume/Xcode.app /Applications/Xcode.app
+  as_root xcode-select -s /Applications/Xcode.app
+  as_root xcodebuild -license accept
+  as_root xcodebuild -runFirstLaunch
+fi
+
+verify_xcode
 if [[ $provider == github ]]; then
   [[ $(/Users/lume/actions-runner/bin/Runner.Listener --version) == "$expected_runner" ]] \
     || { printf 'unexpected runner version\n' >&2; exit 1; }

@@ -43,6 +43,8 @@ jobs:
         run: tests/check-macos-guest.sh
       - name: macOS GitLab guest bootstrap check
         run: tests/check-macos-gitlab-guest.sh
+      - name: macOS base VM reuse check
+        run: tests/check-macos-base-reuse.sh
       - name: macOS local publish and import check
         run: tests/check-macos-publish.sh
       - name: Release pin resolver check

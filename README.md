@@ -244,6 +244,24 @@ For a self-managed GitLab instance requiring a different compatible helper,
 set both `GH_RUNNERS_GITLAB_RUNNER_VERSION` and
 `GH_RUNNERS_GITLAB_RUNNER_SHA256` to its release version and published checksum.
 
+If the Mac already retains its original, stopped macOS build VM, reuse it to
+avoid rebuilding macOS and copying/expanding another Xcode archive:
+
+```bash
+GH_RUNNERS_MACOS_BASE_VM=macos-26-build-20260101T010101-1234 \
+  scripts/build-macos-image.sh macos-26-gitlab
+```
+
+Replace the example with the actual stopped `macos-26-build-*` name (or the
+matching `macos-15-build-*` source for `macos-15-gitlab`). The source must be
+an original sealed GitHub image build VM that has never registered or run a
+job, and it must accept its original build SSH password. The builder clones
+it, preserves its machine identifier, verifies the exact pinned macOS and
+Xcode builds, and rejects registration, credentials, or workspace artifacts
+before removing the GitHub launch agent and runner from the clone. The
+original VM remains untouched. If the source fails validation, use the
+normal fresh GitLab image build instead.
+
 These variants have their own Aqua startup agent and a key-only SSH daemon on
 TCP port 2222. The default macOS remote-login service is disabled when the
 image is sealed. The controller supplies fresh per-instance SSH keys through
