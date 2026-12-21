@@ -63,5 +63,8 @@ ssh "${opts[@]}" -o ExitOnForwardFailure=yes -i "$tmp/client" -N \
 tunnel=$!
 for ((i=0; i<20; i++)); do [[ -S "$tmp/docker.sock" ]] && break; sleep 1; done
 DOCKER_HOST="unix://$tmp/docker.sock" docker info >/dev/null
+# Creating an actual nested container exercises mount, cgroup and namespace
+# setup that an engine-info request alone cannot validate.
+DOCKER_HOST="unix://$tmp/docker.sock" docker run --rm alpine:3.23 sh -c 'printf "%s\n" nested-job-ok' | grep -Fx nested-job-ok
 docker inspect "$name" --format '{{.HostConfig.Privileged}} {{.HostConfig.Runtime}}' | grep -Fx 'false sysbox-runc'
 printf 'GitLab image isolation and SSH forwarding checks passed\n'
