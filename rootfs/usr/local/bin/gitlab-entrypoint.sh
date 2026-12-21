@@ -36,7 +36,12 @@ KbdInteractiveAuthentication no
 PermitEmptyPasswords no
 PermitRootLogin no
 PermitTTY no
-AllowTcpForwarding no
+# OpenSSH 9.6 uses the TCP local-forward switch to initialize the shared
+# channel permission table (upstream bug 3686). Limit that table to the two
+# equivalent Docker Unix-socket paths. Brackets preserve the slash-containing
+# path through the PermitOpen host parser; neither is a TCP hostname.
+AllowTcpForwarding local
+PermitOpen [/var/run/docker.sock]:* [/run/docker.sock]:*
 AllowStreamLocalForwarding local
 AllowAgentForwarding no
 X11Forwarding no

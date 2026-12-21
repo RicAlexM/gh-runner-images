@@ -63,6 +63,13 @@ if ssh "${opts[@]}" -i "$tmp/unauthorized" gitlab-runner@127.0.0.1 true; then
   echo 'guest accepted an unauthorized key' >&2
   exit 1
 fi
+# OpenSSH's local forwarding permission must still deny actual TCP targets.
+if timeout 10 ssh "${opts[@]}" -i "$tmp/client" -W 127.0.0.1:22 gitlab-runner@127.0.0.1 \
+  </dev/null >"$tmp/denied-tcp.log" 2>&1; then
+  echo 'guest allowed TCP forwarding' >&2
+  exit 1
+fi
+grep -F 'administratively prohibited' "$tmp/denied-tcp.log"
 # The connector forwards a local Unix socket to the guest Docker socket.
 ssh "${opts[@]}" -o ExitOnForwardFailure=yes -i "$tmp/client" -N \
   -L "$tmp/docker.sock:/var/run/docker.sock" gitlab-runner@127.0.0.1 &
