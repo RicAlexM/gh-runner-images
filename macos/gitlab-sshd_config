@@ -12,7 +12,14 @@ KbdInteractiveAuthentication no
 PermitEmptyPasswords no
 PermitRootLogin no
 AllowUsers lume
-DisableForwarding yes
+# The controller authenticates this guest's host key before tunnelling
+# the official Runner's SSH session back to this same sshd on loopback.
+AllowTcpForwarding local
+PermitOpen 127.0.0.1:2222
+AllowStreamLocalForwarding no
+AllowAgentForwarding no
+X11Forwarding no
+GatewayPorts no
 PermitTunnel no
 StrictModes yes
 UsePAM yes

@@ -63,7 +63,10 @@ grep -qx 'PasswordAuthentication no' "$config"
 grep -qx 'KbdInteractiveAuthentication no' "$config"
 grep -qx 'PermitRootLogin no' "$config"
 grep -qx 'AuthenticationMethods publickey' "$config"
-grep -qx 'DisableForwarding yes' "$config"
+grep -qx 'AllowTcpForwarding local' "$config"
+grep -qx 'PermitOpen 127.0.0.1:2222' "$config"
+grep -qx 'AllowStreamLocalForwarding no' "$config"
+grep -qx 'AllowAgentForwarding no' "$config"
 grep -qx 'Port 2222' "$config"
 python3 - "$root/macos/io.gh-runners.gitlab.guest.plist" <<'PY'
 import plistlib,sys
