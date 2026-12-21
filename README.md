@@ -46,6 +46,45 @@ no `latest`: pick an Ubuntu release explicitly. New runs additionally publish
 an immutable `<tag>-<runner-version>-<date>-<run-id>-<attempt>` tag. Per-architecture
 staging tags move on builds and are for the publishing workflow. The macOS tag has no suffix.
 
+### GitLab Linux instances
+
+`ghcr.io/ricalexm/gh-runner-images:gitlab-linux` is the separate Linux
+instance image for GitLab Runner's Docker Autoscaler. Its SSH user is
+`gitlab-runner`, and its Docker daemon has an independent filesystem and
+Unix socket. The Fleeting integration injects a fresh SSH authorized key
+and SSH host key before boot. No GitLab Runner registration or authentication
+token is passed to this instance. The job's containers are created by the
+guest's own Docker daemon and removed with the instance.
+
+This image requires a dedicated **Sysbox runtime** on the Linux host.
+Docker's standard rootless DinD container requires privileged execution, so
+it is unsuitable for this isolation model. Sysbox maps guest root to an
+unprivileged user namespace on the host and supports nested Docker without
+a privileged outer container or a host Docker socket. It is still a shared
+kernel system container rather than a hardware virtual machine.
+
+The Linux controller requires Docker Engine 28 or newer, Linux kernel
+6.3 or newer, and Sysbox CE 0.7.2 or newer on supported Ubuntu/Debian amd64
+or arm64 hosts with systemd and ID-mapped mount support. Sysbox 0.7.2 fixes
+host-file and mount-isolation vulnerabilities. The official [installation
+guide](https://github.com/nestybox/sysbox/blob/master/docs/user-guide/install-package.md)
+and [release checksums](https://github.com/nestybox/sysbox/releases/tag/v0.7.2)
+describe the host prerequisites. The host runtime must be installed and
+verified separately. The controller creates a dedicated bridge per lease
+and exposes SSH dynamically on host loopback only. It never falls back to
+a privileged container if Sysbox or nested Docker cannot start.
+
+`scripts/build.sh gitlab-linux` builds the image locally. On a compatible
+Sysbox host, run `tests/test-image.sh gh-runner-images:gitlab-linux gitlab-linux`
+to test nested Docker and authenticated SSH Unix socket forwarding. The
+separate GitLab image workflow runs these checks on amd64 and arm64 before
+publishing the tested manifests under the public tag. For an explicitly
+authorized same-repository pull request labeled `gitlab-pilot`, the workflow
+publishes a run-specific `gitlab-linux-pilot-<pr>-<run>-<attempt>` tag after
+both architectures pass the same checks. Use the reported digest for live
+pilot tests. Fork pull requests and unlabeled branches cannot publish, and
+only main can promote the public `gitlab-linux` tag.
+
 ### macOS
 
 macOS images are arm64 VMs, not containers. A Mac host pulls one with Lume
@@ -187,6 +226,48 @@ gh attestation verify oci://ghcr.io/ricalexm/gh-runner-images:ubuntu-24.04-tools
   use these images. Workflows from outside contributors need approval before
   they run.
 - **Reporting:** see [SECURITY.md](SECURITY.md) to report a vulnerability.
+
+### GitLab CI macOS guest variants
+
+The opt-in `macos-15-gitlab` and `macos-26-gitlab` templates are for the
+GitLab Instance executor. Build on the Apple Silicon Mac with Lume and Xcode
+archives available, just like the GitHub guest images:
+
+```bash
+scripts/build-macos-image.sh macos-26-gitlab
+scripts/build-macos-image.sh macos-15-gitlab
+```
+
+They include the pinned GitLab Runner v19.7.0 binary for in-guest cache and
+artifact helper operations. The controller runs the GitLab manager separately.
+For a self-managed GitLab instance requiring a different compatible helper,
+set both `GH_RUNNERS_GITLAB_RUNNER_VERSION` and
+`GH_RUNNERS_GITLAB_RUNNER_SHA256` to its release version and published checksum.
+
+If the Mac already retains its original, stopped macOS build VM, reuse it to
+avoid rebuilding macOS and copying/expanding another Xcode archive:
+
+```bash
+GH_RUNNERS_MACOS_BASE_VM=macos-26-build-20260101T010101-1234 \
+  scripts/build-macos-image.sh macos-26-gitlab
+```
+
+Replace the example with the actual stopped `macos-26-build-*` name (or the
+matching `macos-15-build-*` source for `macos-15-gitlab`). The source must be
+an original sealed GitHub image build VM that has never registered or run a
+job, and it must accept its original build SSH password. The builder clones
+it, preserves its machine identifier, verifies the exact pinned macOS and
+Xcode builds, and rejects registration, credentials, or workspace artifacts
+before removing the GitHub launch agent and runner from the clone. The
+original VM remains untouched. If the source fails validation, use the
+normal fresh GitLab image build instead.
+
+These variants have their own Aqua startup agent and a key-only SSH daemon on
+TCP port 2222. The default macOS remote-login service is disabled when the
+image is sealed. The controller supplies fresh per-instance SSH keys through
+an isolated read-only Lume bootstrap share. No GitLab manager registration,
+API token, or reusable SSH credentials are baked into the image. A live Mac
+pilot is needed to validate graphical XCTest through the Instance executor.
 
 ## Development
 

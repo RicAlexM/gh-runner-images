@@ -12,7 +12,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-image="${1:?usage: scripts/build.sh <ubuntu-XX.YY[-tools]> [docker build args...]}"; shift
+image="${1:?usage: scripts/build.sh <ubuntu-XX.YY[-tools]|gitlab-linux> [docker build args...]}"; shift
+if [[ "$image" == gitlab-linux ]]; then
+  exec docker build -f Dockerfile.gitlab -t gh-runner-images:gitlab-linux "$@" .
+fi
 [[ "$image" =~ ^ubuntu-([0-9]{2}\.[0-9]{2})(-tools)?$ ]] \
   || { echo "image must look like ubuntu-24.04 or ubuntu-24.04-tools" >&2; exit 1; }
 ubuntu="${BASH_REMATCH[1]}"
