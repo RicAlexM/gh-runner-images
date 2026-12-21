@@ -463,6 +463,9 @@ else
   as_root install -m 0644 /tmp/gh-runners-disabled-sshd.conf /etc/ssh/sshd_config
   rm -f /tmp/gh-runners-disabled-sshd.conf
   as_root launchctl disable system/com.openssh.sshd
+  # The provisioning SSH connection already has its keys in memory. Erase
+  # the disabled default daemon's on-disk identity before publishing.
+  as_root rm -f /etc/ssh/ssh_host_*
   rm -f /Users/lume/.ssh/authorized_keys
 fi
 printf 'guest setup complete\n'

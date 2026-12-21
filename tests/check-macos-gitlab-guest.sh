@@ -58,6 +58,7 @@ if grep -q 'example-guest-host-key\|example-public-key' "$work/sudo.log"; then
   printf 'bootstrap key appeared in a command log\n' >&2
   exit 1
 fi
+grep -Fq 'as_root rm -f /etc/ssh/ssh_host_*' "$root/scripts/build-macos-image.sh"
 config=$root/macos/gitlab-sshd_config
 grep -qx 'PasswordAuthentication no' "$config"
 grep -qx 'KbdInteractiveAuthentication no' "$config"
