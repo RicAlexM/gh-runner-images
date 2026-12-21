@@ -49,7 +49,6 @@ SSHD
 dockerd --host=unix:///var/run/docker.sock --group=docker >"$run/docker.log" 2>&1 &
 engine_pid=$!
 ssh_pid=
-# shellcheck disable=SC2329 # Invoked by the EXIT trap.
 cleanup() {
   if [[ -n "$ssh_pid" ]]; then kill "$ssh_pid" 2>/dev/null || true; fi
   kill "$engine_pid" 2>/dev/null || true
@@ -86,5 +85,7 @@ rm -rf "$run/smoke" "$run/smoke.tar"
 /usr/sbin/sshd -D -e -f "$run/sshd_config" &
 ssh_pid=$!
 touch "$run/ready"
-wait -n "$engine_pid" "$ssh_pid"
+wait -n "$engine_pid" "$ssh_pid" || true
+cleanup
+trap - EXIT
 die 'the SSH or Docker service stopped'
